@@ -9,7 +9,9 @@
   - (placeholder)
 
 - **Fixed**
-  - (placeholder)
+  - Generated workers inherit omitted sensitive path prefixes and reject malformed
+    deny rules. Repeated host checks respect global and sticky deny patterns
+    without mutating caller state (#2).
 
 - **Security**
   - (placeholder)

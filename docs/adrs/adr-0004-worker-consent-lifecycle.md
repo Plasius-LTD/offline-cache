@@ -72,3 +72,26 @@ completion; they also cover rejection, cache miss, restart and consent races.
 These VM tests establish the promise contract rather than reproducing physical
 browser termination. Site adoption Task #2280 owns the built-worker browser check
 after publication through the existing approved main CD/OIDC path.
+
+## Deny policy parity
+
+Site Story #2696 under Feature #2206 and offline-cache Task #2 require a
+permitted worker to protect the same sensitive routes as the host. Previously
+an omitted deny list became empty in the worker, so a custom immutable rule
+could store a profile response. Resolve omitted prefixes from the shared default
+at generation time, preserving intentional replacement lists including empty
+ones. Copy supported policy fields explicitly and validate deny arrays before
+serialization so invalid rules cannot disappear during JSON conversion.
+
+Serialize regular expressions as source and flags. Evaluate each deny against
+the pathname from index zero before any allow rule, independent of previous
+matches. This avoids state leaking between requests through global or sticky
+expressions. The package adds no dependency, public type or permission.
+
+The host's persisted remote evaluator must allow both
+`site.privacy.optional-processing.enabled` and `site.offline-cache.enabled`
+alongside current visitor consent before granting leases. No environment override
+or capability is introduced. To roll back, disable optional offline caching,
+withdraw permission, confirm scoped deletion and unregister. Regenerate with
+the verified package release and a new build ID before restoring grants.
+Neither a grant nor a rollout setting overrides deny or no-store checks.

@@ -1,14 +1,28 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
-import { createOfflineCacheWorkerScript, classifyOfflineCacheRequest } from "../src/index.js";
+import {
+  createOfflineCacheWorkerScript,
+  classifyOfflineCacheRequest,
+  DEFAULT_OFFLINE_CACHE_POLICY,
+  type OfflineCacheRequestPolicy,
+} from "../src/index.js";
 
-function worker(requireConsent = true) {
+const testPolicy: OfflineCacheRequestPolicy = {
+  sameOriginOnly: true,
+  immutableAssetPathPrefixes: ["/assets/"],
+  publicNavigationPaths: ["/"],
+  publicAssetPathPrefixes: ["/public/"],
+  immutableAssetPathPatterns: [/^\/world\/[a-f0-9]{64}$/u],
+  deniedPathPatterns: [/private/u],
+};
+
+function worker(requireConsent = true, policy = testPolicy) {
   const listeners: Record<string, (event: unknown) => void> = {};
   const cache = { match: vi.fn(async (_request: unknown): Promise<Response | undefined> => undefined), put: vi.fn(async () => undefined), delete: vi.fn(async () => true) };
   const caches = { open: vi.fn(async () => cache), keys: vi.fn(async () => ["plasius-offline-app-test", "unrelated"]), delete: vi.fn(async () => true) };
   const fetch = vi.fn(async () => new Response("asset"));
   let time = 1_000;
-  runInNewContext(createOfflineCacheWorkerScript({ buildId: "test", requireConsent, policy: { sameOriginOnly: true, immutableAssetPathPrefixes: ["/assets/"], publicNavigationPaths: ["/"], publicAssetPathPrefixes: ["/public/"], immutableAssetPathPatterns: [/^\/world\/[a-f0-9]{64}$/u], deniedPathPatterns: [/private/u] } }), {
+  runInNewContext(createOfflineCacheWorkerScript({ buildId: "test", requireConsent, policy }), {
     self: { location: { origin: "https://example.invalid" }, addEventListener: (type: string, listener: (event: unknown) => void) => { listeners[type] = listener; } },
     caches, fetch, URL, Response, Date: { now: () => time },
   });
@@ -25,6 +39,67 @@ function worker(requireConsent = true) {
   };
   return { cache, caches, fetch, message, request, expire: () => { time = 100_000; } };
 }
+describe("worker deny policy", () => {
+  const origin = "https://example.invalid";
+  const host = (path: string, policy: OfflineCacheRequestPolicy) =>
+    classifyOfflineCacheRequest(origin + path, undefined, policy, { location: { origin } });
+  const immutable = { immutableAssetPathPatterns: [/\.js$/u] };
+
+  it.each([
+    ["default", DEFAULT_OFFLINE_CACHE_POLICY],
+    ["omitted", immutable],
+    ["explicit", { ...immutable, deniedPathPrefixes: ["/api/profile"] }],
+  ] as const)("protects sensitive paths with %s prefixes throughout consent", async (_, policy) => {
+    const path = "/api/profile/item.js";
+    const w = worker(true, policy);
+    expect(host(path, policy).reason).toBe("denied-path-prefix");
+    expect(w.request(path)).toBeUndefined();
+    await w.message(20_000);
+    expect(w.request(path)).toBeUndefined();
+    await w.message(0);
+    expect(w.request(path)).toBeUndefined();
+    expect(w.caches.open).not.toHaveBeenCalled();
+    expect(w.cache.put).not.toHaveBeenCalled();
+  });
+
+  it.each([{ prefixes: [] }, { prefixes: ["/private"] }])("preserves explicit overrides %j", async ({ prefixes }) => {
+    const policy = { ...immutable, deniedPathPrefixes: prefixes };
+    const path = "/profile-demo/public.js";
+    const w = worker(false, policy);
+    expect(host(path, policy).cacheable).toBe(true);
+    await w.request(path);
+    expect(w.cache.put).toHaveBeenCalledOnce();
+  });
+
+  it("denies a matching public API on every request without changing regex state", async () => {
+    const pattern = /private/gi;
+    pattern.lastIndex = 100;
+    const policy = { publicApiPathPrefixes: ["/api/public/"], deniedPathPatterns: [pattern] };
+    const w = worker(true, policy);
+    await w.message(20_000);
+    const path = "/api/public/PRIVATE";
+    for (let i = 0; i < 2; i++) {
+      expect(host(path, policy).reason).toBe("denied-path-pattern");
+      expect(w.request(path)).toBeUndefined();
+    }
+    expect(pattern.lastIndex).toBe(100);
+    expect(w.caches.open).not.toHaveBeenCalled();
+    expect(host("/api/public/news", policy).cacheable).toBe(true);
+    await w.request("/api/public/news");
+    expect(w.cache.put).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { deniedPathPatterns: [{}] },
+    { deniedPathPatterns: ["private"] },
+    { deniedPathPatterns: { map: () => [] } },
+    { deniedPathPrefixes: [42] },
+    { deniedPathPrefixes: "/profile" },
+  ])("rejects unsupported deny policies at generation", policy => {
+    expect(() => worker(false, policy as unknown as OfflineCacheRequestPolicy)).toThrow(TypeError);
+  });
+});
+
 describe("worker consent boundary", () => {
   it("does not open or read caches before permission, then caches after a bounded grant", async () => {
     const w = worker(); expect(w.request()).toBeUndefined(); expect(w.caches.open).not.toHaveBeenCalled();

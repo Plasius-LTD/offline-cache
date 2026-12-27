@@ -262,7 +262,7 @@ export function classifyOfflineCacheRequest(
   }
 
   const pathname = url.pathname;
-  if ((policy.deniedPathPatterns ?? []).some(pattern => pattern.test(pathname))) {
+  if (policy.deniedPathPatterns?.some(pattern => new RegExp(pattern.source, pattern.flags).test(pathname))) {
     return { cacheable: false, strategy: "no-cache", reason: "denied-path-pattern" };
   }
 
@@ -603,6 +603,34 @@ export async function registerOfflineCacheWorker(
   }
 }
 
+function serializeWorkerPolicy(policy: OfflineCacheRequestPolicy): string {
+  const {
+    deniedPathPrefixes = DEFAULT_OFFLINE_CACHE_POLICY.deniedPathPrefixes,
+    deniedPathPatterns = [],
+  } = policy;
+  if (!Array.isArray(deniedPathPrefixes) || !Array.isArray(deniedPathPatterns)) {
+    throw new TypeError("Worker deny rules must be arrays.");
+  }
+
+  return JSON.stringify({
+    sameOriginOnly: policy.sameOriginOnly,
+    publicNavigationPaths: policy.publicNavigationPaths,
+    immutableAssetPathPrefixes: policy.immutableAssetPathPrefixes,
+    publicAssetPathPrefixes: policy.publicAssetPathPrefixes,
+    publicApiPathPrefixes: policy.publicApiPathPrefixes,
+    immutableAssetPathPatterns: policy.immutableAssetPathPatterns?.map(({ source, flags }) => ({ source, flags })),
+    deniedPathPrefixes: Array.from(deniedPathPrefixes, prefix => {
+      if (typeof prefix !== "string") throw new TypeError("Expected a string deny prefix.");
+      return prefix;
+    }),
+    deniedPathPatterns: Array.from(deniedPathPatterns, pattern => {
+      // The native getter accepts cross-realm RegExp instances and rejects JSON lookalikes.
+      const source: string = Reflect.get(RegExp.prototype, "source", pattern);
+      return { source, flags: pattern.flags };
+    }),
+  });
+}
+
 export function createOfflineCacheWorkerScript(
   options: OfflineCacheWorkerScriptOptions,
 ): string {
@@ -610,10 +638,7 @@ export function createOfflineCacheWorkerScript(
     options.cachePrefix ?? DEFAULT_OFFLINE_CACHE_PREFIX,
   );
   const buildId = sanitizeCacheSegment(options.buildId);
-  const policyJson = JSON.stringify({ ...options.policy,
-    immutableAssetPathPatterns: options.policy.immutableAssetPathPatterns?.map(pattern => ({ source: pattern.source, flags: pattern.flags })),
-    deniedPathPatterns: options.policy.deniedPathPatterns?.map(pattern => ({ source: pattern.source, flags: pattern.flags })),
-  });
+  const policyJson = serializeWorkerPolicy(options.policy);
   const fallbackUrl = JSON.stringify(options.navigationFallbackUrl ?? "/");
 
   return `
@@ -647,7 +672,7 @@ self.addEventListener("message", event => {
 
 const startsWithAny = (pathname, prefixes = []) => prefixes.some((prefix) => pathname === prefix || pathname.startsWith(prefix));
 const matchesAny = (pathname, patterns = []) => patterns.some(pattern => new RegExp(pattern.source, pattern.flags).test(pathname));
-const isDenied = (pathname) => startsWithAny(pathname, POLICY.deniedPathPrefixes || []) || matchesAny(pathname, POLICY.deniedPathPatterns);
+const isDenied = (pathname) => matchesAny(pathname, POLICY.deniedPathPatterns) || startsWithAny(pathname, POLICY.deniedPathPrefixes);
 const hasNoStore = (headers) => (headers.get("cache-control") || "").split(",").some((directive) => directive.trim().split("=", 1)[0].toLowerCase() === "no-store");
 const classify = (request) => {
   if (request.method !== "GET" && request.method !== "HEAD") return { cacheable: false, strategy: "no-cache" };
