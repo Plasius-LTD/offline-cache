@@ -59,6 +59,27 @@ Enabled consumers use the corrected worker; rollback disables the flag and
 restores the prior worker registration. No-store responses have no permissive
 fallback because retaining them would violate the origin's storage directive.
 
+### Worker deny rules
+
+Pass the same policy to `classifyOfflineCacheRequest` and
+`createOfflineCacheWorkerScript`. Omit `deniedPathPrefixes` to retain the
+built-in sensitive routes even with custom immutable asset patterns. An explicit
+array replaces the defaults, including `[]`. To extend protection, use
+`[...DEFAULT_OFFLINE_CACHE_POLICY.deniedPathPrefixes, "/internal"]`.
+
+Use actual RegExp values for `deniedPathPatterns`, for example
+`[/^\/api\/public\/private/i]`. Matching starts at zero for each pathname
+and leaves the caller's regex state untouched. The generator encodes source and
+flags itself. It rejects malformed deny arrays, non-string prefixes and JSON
+pattern objects. Pattern and prefix denies override every allow rule.
+
+For optional site caching, the host requires both remote controls
+`site.privacy.optional-processing.enabled` and `site.offline-cache.enabled`
+plus current visitor consent. On rollback disable optional caching, revoke the
+lease, confirm scoped cleanup and unregister as described below. Keep caching
+off until the corrected worker is active. Deny and no-store safeguards always
+apply.
+
 ## Validation
 
 ```bash
