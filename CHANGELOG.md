@@ -9,6 +9,20 @@
   - (placeholder)
 
 - **Fixed**
+  - (placeholder)
+
+- **Security**
+  - (placeholder)
+
+## [0.1.16] - 2026-12-27
+
+- **Added**
+  - (placeholder)
+
+- **Changed**
+  - (placeholder)
+
+- **Fixed**
   - Generated workers inherit omitted sensitive path prefixes and reject malformed
     deny rules. Repeated host checks respect global and sticky deny patterns
     without mutating caller state (#2).
@@ -294,3 +308,4 @@
 [0.1.13]: https://github.com/Plasius-LTD/offline-cache/releases/tag/v0.1.13
 [0.1.14]: https://github.com/Plasius-LTD/offline-cache/releases/tag/v0.1.14
 [0.1.15]: https://github.com/Plasius-LTD/offline-cache/releases/tag/v0.1.15
+[0.1.16]: https://github.com/Plasius-LTD/offline-cache/releases/tag/v0.1.16
